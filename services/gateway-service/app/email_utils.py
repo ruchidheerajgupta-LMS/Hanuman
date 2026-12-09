@@ -5,6 +5,7 @@ is_configured() lets callers fall back gracefully when SMTP isn't set up yet
 (e.g. local dev or before production SMTP is wired), instead of locking users
 out of password reset.
 """
+import html
 import os
 import logging
 import smtplib
@@ -58,22 +59,25 @@ def _send(to_email: str, subject: str, html_body: str) -> bool:
 
 
 def send_password_reset(to_email: str, first_name: str, temp_password: str, login_url: str = '') -> bool:
-    cta = (f'<p style="margin:22px 0;"><a href="{login_url}" '
+    safe_name = html.escape(first_name or 'there')
+    safe_pw = html.escape(temp_password)
+    safe_url = html.escape(login_url, quote=True) if login_url else ''
+    cta = (f'<p style="margin:22px 0;"><a href="{safe_url}" '
            f'style="background:#0ED4A0;color:#063;text-decoration:none;font-weight:700;'
-           f'padding:11px 22px;border-radius:8px;display:inline-block;">Sign in</a></p>') if login_url else ''
+           f'padding:11px 22px;border-radius:8px;display:inline-block;">Sign in</a></p>') if safe_url else ''
     body = f"""
-      <h2 style="margin:0 0 12px;font-size:20px;">Hi {first_name or 'there'}, here's your temporary password</h2>
+      <h2 style="margin:0 0 12px;font-size:20px;">Hi {safe_name}, here's your temporary password</h2>
       <p>Use the temporary password below to sign in. You'll be prompted to set a new
       password immediately.</p>
       <p style="font-family:monospace;font-size:20px;font-weight:700;letter-spacing:.08em;
          background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px 18px;text-align:center;">
-         {temp_password}</p>
+         {safe_pw}</p>
       {cta}
       <p style="margin-top:18px;color:#64748b;font-size:13px;">If you didn't request a password
       reset, you can safely ignore this email — your password won't change unless you use the
       temporary one above.</p>
     """
-    html = f"""<!DOCTYPE html>
+    html_doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Password reset</title></head>
 <body style="margin:0;padding:0;background:#f4f4f5;font-family:Arial,Helvetica,sans-serif;">
@@ -86,4 +90,4 @@ def send_password_reset(to_email: str, first_name: str, temp_password: str, logi
     </table>
   </td></tr></table>
 </body></html>"""
-    return _send(to_email, 'Your TrainTrack temporary password', html)
+    return _send(to_email, 'Your TrainTrack temporary password', html_doc)

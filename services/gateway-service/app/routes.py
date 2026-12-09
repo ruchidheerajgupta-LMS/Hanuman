@@ -1,35 +1,66 @@
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+import re
+import secrets
+import string
+
 from flask import Blueprint, request, jsonify, current_app, make_response
 import requests as http_requests
 import psycopg2
 import psycopg2.extras
+import psycopg2.pool
 import bcrypt
-import secrets
-import string
 
 gateway_bp = Blueprint('gateway', __name__, url_prefix='/api/gateway')
 
+_db_pool = None
+MAX_FAILED_ATTEMPTS = 5
+LOCKOUT_MINUTES = 15
 
-def _get_db_conn():
-    """Get a connection to TrainTrack's PostgreSQL database."""
-    return psycopg2.connect(current_app.config['TRAINTRACK_DB_URL'])
+
+def _get_pool():
+    """Lazy-initialize a thread-safe connection pool to TrainTrack's PostgreSQL."""
+    global _db_pool
+    if _db_pool is None:
+        _db_pool = psycopg2.pool.ThreadedConnectionPool(
+            minconn=1,
+            maxconn=5,
+            dsn=current_app.config['TRAINTRACK_DB_URL'],
+        )
+    return _db_pool
+
+
+@contextmanager
+def _db_cursor(commit=False):
+    """Yield a RealDictCursor backed by the pool, always closing/returning cleanly."""
+    pool = _get_pool()
+    conn = pool.getconn()
+    try:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            yield cur
+        if commit:
+            conn.commit()
+    except Exception:
+        if not conn.closed:
+            conn.rollback()
+        raise
+    finally:
+        pool.putconn(conn, close=bool(conn.closed))
 
 
 @gateway_bp.route('/tenants', methods=['GET'])
 def list_tenants():
     """Return all active tenants with branding info for the portal page."""
     try:
-        conn = _get_db_conn()
-        cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-        cur.execute("""
-            SELECT id, name, rto_code, domain, logo_url, primary_color, tagline,
-                   plan, status
-            FROM tenants
-            WHERE status = 'active'
-            ORDER BY name
-        """)
-        tenants = cur.fetchall()
-        cur.close()
-        conn.close()
+        with _db_cursor() as cur:
+            cur.execute("""
+                SELECT id, name, rto_code, domain, logo_url, primary_color, tagline,
+                       plan, status
+                FROM tenants
+                WHERE status = 'active'
+                ORDER BY name
+            """)
+            tenants = cur.fetchall()
         return jsonify({'success': True, 'data': tenants}), 200
     except Exception as e:
         current_app.logger.error(f'Failed to fetch tenants: {e}')
@@ -40,17 +71,14 @@ def list_tenants():
 def get_tenant(rto_code):
     """Return a single tenant's branding info by RTO code."""
     try:
-        conn = _get_db_conn()
-        cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-        cur.execute("""
-            SELECT id, name, rto_code, domain, email, phone, address,
-                   logo_url, primary_color, tagline, plan, status
-            FROM tenants
-            WHERE rto_code = %s
-        """, (rto_code,))
-        tenant = cur.fetchone()
-        cur.close()
-        conn.close()
+        with _db_cursor() as cur:
+            cur.execute("""
+                SELECT id, name, rto_code, domain, email, phone, address,
+                       logo_url, primary_color, tagline, plan, status
+                FROM tenants
+                WHERE rto_code = %s
+            """, (rto_code,))
+            tenant = cur.fetchone()
 
         if not tenant:
             return jsonify({'success': False, 'error': 'Tenant not found'}), 404
@@ -66,8 +94,7 @@ def get_tenant(rto_code):
 @gateway_bp.route('/identify', methods=['POST'])
 def identify():
     """Resolve a tenant's branding from a user's email, for the email-first
-    login step. Always returns 200 with branding-or-null so this endpoint can't
-    be used to enumerate which emails exist (it never says 'no such user')."""
+    login step. Always returns 200 with branding-or-null."""
     data = request.get_json(silent=True) or {}
     email = (data.get('email') or '').lower().strip()
     if not email:
@@ -75,18 +102,15 @@ def identify():
 
     tenant = None
     try:
-        conn = _get_db_conn()
-        cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-        cur.execute("""
-            SELECT t.name, t.rto_code, t.logo_url, t.primary_color, t.tagline, t.status
-            FROM users u
-            JOIN tenants t ON t.id = u.tenant_id
-            WHERE u.email = %s AND u.is_active = TRUE
-            LIMIT 1
-        """, (email,))
-        row = cur.fetchone()
-        cur.close()
-        conn.close()
+        with _db_cursor() as cur:
+            cur.execute("""
+                SELECT t.name, t.rto_code, t.logo_url, t.primary_color, t.tagline, t.status
+                FROM users u
+                JOIN tenants t ON t.id = u.tenant_id
+                WHERE u.email = %s AND u.is_active = TRUE
+                LIMIT 1
+            """, (email,))
+            row = cur.fetchone()
         if row and row['status'] == 'active':
             tenant = {
                 'name': row['name'], 'rto_code': row['rto_code'],
@@ -103,8 +127,8 @@ def identify():
 @gateway_bp.route('/login', methods=['POST'])
 def gateway_login():
     """Proxy login to TrainTrack auth service and return tenant-aware response."""
-    data = request.get_json()
-    if not data or not data.get('email') or not data.get('password'):
+    data = request.get_json(silent=True) or {}
+    if not data.get('email') or not data.get('password'):
         return jsonify({'success': False, 'error': 'Email and password are required'}), 400
 
     # The base auth URL must NOT include a path — this endpoint appends
@@ -152,15 +176,12 @@ def gateway_login():
     tenant_info = None
     if tenant_id:
         try:
-            conn = _get_db_conn()
-            cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-            cur.execute("""
-                SELECT id, name, rto_code, domain, logo_url, primary_color, tagline
-                FROM tenants WHERE id = %s
-            """, (tenant_id,))
-            tenant_info = cur.fetchone()
-            cur.close()
-            conn.close()
+            with _db_cursor() as cur:
+                cur.execute("""
+                    SELECT id, name, rto_code, domain, logo_url, primary_color, tagline
+                    FROM tenants WHERE id = %s
+                """, (tenant_id,))
+                tenant_info = cur.fetchone()
         except Exception as e:
             current_app.logger.error(f'Failed to fetch tenant for login: {e}')
 
@@ -201,12 +222,10 @@ def gateway_login():
 def forgot_password():
     """Handle password reset request.
 
-    Generates a temporary password, sets must_change_password flag,
-    and returns success. In production, an email service would send
-    the temp password to the user. For now, the admin can also reset
-    passwords manually from the admin panel.
+    Generates a temporary password, emails it via SMTP, and sets
+    must_change_password = TRUE. If SMTP is unconfigured, takes no action.
     """
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     email = (data.get('email') or '').lower().strip()
     if not email:
         return jsonify({'success': False, 'error': 'Email is required'}), 400
@@ -220,15 +239,14 @@ def forgot_password():
     }), 200
 
     try:
-        conn = _get_db_conn()
-        cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-
-        cur.execute("SELECT id, email, first_name, tenant_id FROM users WHERE email = %s AND is_active = TRUE", (email,))
-        user = cur.fetchone()
+        with _db_cursor() as cur:
+            cur.execute(
+                "SELECT id, email, first_name, tenant_id FROM users WHERE email = %s AND is_active = TRUE",
+                (email,),
+            )
+            user = cur.fetchone()
 
         if not user:
-            cur.close()
-            conn.close()
             return generic
 
         from app.email_utils import is_configured, send_password_reset
@@ -236,9 +254,7 @@ def forgot_password():
         # If we have no way to DELIVER a new password, do nothing: never reset the
         # account (that would lock the user out with a password they can't get) and
         # never return the password in the HTTP response (account-takeover risk).
-        # Admins can still reset from the admin panel.
         if not is_configured():
-            cur.close(); conn.close()
             current_app.logger.error(
                 f"Password reset requested for {email} but SMTP is not configured — no action taken"
             )
@@ -253,15 +269,13 @@ def forgot_password():
 
         sent = send_password_reset(user['email'], user.get('first_name'), temp_password, login_url)
         if not sent:
-            cur.close(); conn.close()
             return jsonify({'success': False, 'error': 'Unable to send the reset email right now. Please try again later or contact your administrator.'}), 503
 
-        cur.execute(
-            "UPDATE users SET password_hash = %s, must_change_password = TRUE, failed_login_attempts = 0, locked_until = NULL, updated_at = NOW() WHERE id = %s",
-            (hashed, user['id'])
-        )
-        conn.commit()
-        cur.close(); conn.close()
+        with _db_cursor(commit=True) as cur:
+            cur.execute(
+                "UPDATE users SET password_hash = %s, must_change_password = TRUE, failed_login_attempts = 0, locked_until = NULL, updated_at = NOW() WHERE id = %s",
+                (hashed, user['id']),
+            )
         current_app.logger.info(f"Password reset for {email}: temporary password emailed")
         return generic
 
@@ -272,12 +286,13 @@ def forgot_password():
 
 @gateway_bp.route('/change-password', methods=['POST'])
 def change_password():
-    """Change password for a user who must_change_password.
+    """Change password for a user who has must_change_password = TRUE.
 
     Accepts email + current_password (to verify identity) + new_password.
-    Validates new password rules, hashes and saves, clears must_change_password flag.
+    Enforces account lockout and must_change_password, validates new password
+    rules, hashes and saves, and clears must_change_password.
     """
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     email = (data.get('email') or '').lower().strip()
     current_pw = data.get('current_password', '')
     new_pw = data.get('new_password', '')
@@ -288,7 +303,6 @@ def change_password():
     # Password rules: min 8 chars, at least 1 uppercase, 1 lowercase, 1 digit
     if len(new_pw) < 8:
         return jsonify({'success': False, 'error': 'Password must be at least 8 characters'}), 400
-    import re
     if not re.search(r'[A-Z]', new_pw):
         return jsonify({'success': False, 'error': 'Password must contain at least one uppercase letter'}), 400
     if not re.search(r'[a-z]', new_pw):
@@ -297,32 +311,55 @@ def change_password():
         return jsonify({'success': False, 'error': 'Password must contain at least one number'}), 400
 
     try:
-        conn = _get_db_conn()
-        cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        with _db_cursor(commit=True) as cur:
+            cur.execute(
+                """
+                SELECT id, password_hash, must_change_password, failed_login_attempts, locked_until
+                FROM users
+                WHERE email = %s AND is_active = TRUE
+                """,
+                (email,),
+            )
+            user = cur.fetchone()
 
-        cur.execute("SELECT id, password_hash, must_change_password FROM users WHERE email = %s AND is_active = TRUE", (email,))
-        user = cur.fetchone()
+            if not user:
+                return jsonify({'success': False, 'error': 'Invalid credentials'}), 401
 
-        if not user:
-            cur.close()
-            conn.close()
-            return jsonify({'success': False, 'error': 'Invalid credentials'}), 401
+            now_utc = datetime.now(timezone.utc)
+            locked_until = user.get('locked_until')
+            if locked_until is not None:
+                # Normalize naive timestamps from PostgreSQL TIMESTAMP columns to UTC
+                locked_aware = locked_until if locked_until.tzinfo else locked_until.replace(tzinfo=timezone.utc)
+                if locked_aware > now_utc:
+                    return jsonify({'success': False, 'error': 'Account temporarily locked. Please try again later.'}), 429
 
-        # Verify current (temporary) password
-        if not bcrypt.checkpw(current_pw.encode('utf-8'), user['password_hash'].encode('utf-8')):
-            cur.close()
-            conn.close()
-            return jsonify({'success': False, 'error': 'Current password is incorrect'}), 401
+            if not user.get('must_change_password'):
+                return jsonify({'success': False, 'error': 'Password change is not required for this account'}), 403
 
-        # Hash and save new password, clear must_change_password
-        hashed = bcrypt.hashpw(new_pw.encode('utf-8'), bcrypt.gensalt(12)).decode('utf-8')
-        cur.execute(
-            "UPDATE users SET password_hash = %s, must_change_password = FALSE, updated_at = NOW() WHERE id = %s",
-            (hashed, user['id'])
-        )
-        conn.commit()
-        cur.close()
-        conn.close()
+            # Verify current (temporary) password
+            if not bcrypt.checkpw(current_pw.encode('utf-8'), user['password_hash'].encode('utf-8')):
+                attempts = (user.get('failed_login_attempts') or 0) + 1
+                lock_ts = (now_utc + timedelta(minutes=LOCKOUT_MINUTES)) if attempts >= MAX_FAILED_ATTEMPTS else None
+                cur.execute(
+                    "UPDATE users SET failed_login_attempts = %s, locked_until = %s, updated_at = NOW() WHERE id = %s",
+                    (attempts, lock_ts, user['id']),
+                )
+                return jsonify({'success': False, 'error': 'Invalid credentials'}), 401
+
+            # Hash and save new password, clear must_change_password & lockout counters
+            hashed = bcrypt.hashpw(new_pw.encode('utf-8'), bcrypt.gensalt(12)).decode('utf-8')
+            cur.execute(
+                """
+                UPDATE users
+                SET password_hash = %s,
+                    must_change_password = FALSE,
+                    failed_login_attempts = 0,
+                    locked_until = NULL,
+                    updated_at = NOW()
+                WHERE id = %s
+                """,
+                (hashed, user['id']),
+            )
 
         return jsonify({'success': True, 'message': 'Password changed successfully'}), 200
 

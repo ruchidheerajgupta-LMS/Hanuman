@@ -2,9 +2,7 @@ import { Helmet } from 'react-helmet-async'
 
 const SITE_URL = 'https://traintrack.work'
 const SITE_NAME = 'TrainTrack'
-// TODO: swap for a proper 1200x630 PNG/JPG social card once designed — SVG
-// has inconsistent support in Facebook/LinkedIn/Slack link-preview crawlers.
-const DEFAULT_OG_IMAGE = `${SITE_URL}/traintrack-logo.svg`
+const DEFAULT_OG_IMAGE = `${SITE_URL}/traintrack-logo.png`
 
 /**
  * Per-page <head> tags — title, description, canonical, Open Graph, Twitter

@@ -25,7 +25,8 @@ class Config:
 
     CORS_ORIGINS = os.getenv('CORS_ORIGINS', '*').split(',')
 
-    # Shared secret for the GET /api/unsubscribed export, consumed by internal
-    # email-sending automation (not a public endpoint — it lists real people
-    # who opted out, so it isn't left open like /api/subscribe).
+    # Shared secret for the GET /api/unsubscribed and GET /api/opens exports.
     UNSUB_EXPORT_KEY = os.getenv('UNSUB_EXPORT_KEY', '')
+
+    # Shared secret protecting admin lead-management endpoints (/api/leads).
+    ADMIN_API_KEY = os.getenv('ADMIN_API_KEY', '')

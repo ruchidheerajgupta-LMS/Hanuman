@@ -74,6 +74,8 @@ services:
       # automation's key-protected exports. Must match the value the sending
       # script is configured with.
       UNSUB_EXPORT_KEY:   ${UNSUB_EXPORT_KEY:-}
+      # Shared secret protecting admin lead endpoints (GET/PUT /api/leads*)
+      ADMIN_API_KEY:      ${ADMIN_API_KEY:-}
     networks: [backend-net, data-net]
     depends_on:
       redis: { condition: service_healthy }

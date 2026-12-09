@@ -6,6 +6,7 @@ skipped (logged) rather than raising — so local/dev runs without a mail server
 keep working. All call sites treat sending as best-effort and never block the
 HTTP response on a mail failure.
 """
+import html
 import os
 import logging
 import smtplib
@@ -87,10 +88,19 @@ def _wrap(body_html: str, title: str) -> str:
 
 def notify_audit_booking(lead) -> None:
     """Confirmation to the prospect + notification to the sales inbox."""
+    first_name = html.escape((lead.name or '').split(' ')[0])
+    safe_name = html.escape(lead.name or '')
+    safe_email = html.escape(lead.email or '')
+    safe_rto = html.escape(lead.rto_name or '')
+    safe_students = html.escape(lead.student_count or '—')
+    safe_pain = html.escape(lead.pain_point or '—')
+    safe_source = html.escape(lead.source or '—')
+    safe_utm = html.escape(lead.utm_source or 'direct')
+
     # Prospect confirmation
     body = f"""
-      <h2 style="margin:0 0 12px;font-size:20px;">Thanks, {lead.name.split(' ')[0]} — your audit is booked</h2>
-      <p>We've received your compliance audit request for <strong>{lead.rto_name}</strong>.
+      <h2 style="margin:0 0 12px;font-size:20px;">Thanks, {first_name} — your audit is booked</h2>
+      <p>We've received your compliance audit request for <strong>{safe_rto}</strong>.
       One of our specialists will be in touch within one business day to arrange a time.</p>
       <p style="margin-top:18px;color:#64748b;font-size:13px;">If you didn't request this, you can ignore this email.</p>
     """
@@ -102,12 +112,12 @@ def notify_audit_booking(lead) -> None:
         body = f"""
           <h2 style="margin:0 0 12px;font-size:18px;">New audit booking</h2>
           <table cellpadding="6" style="font-size:14px;">
-            <tr><td style="color:#64748b;">Name</td><td><strong>{lead.name}</strong></td></tr>
-            <tr><td style="color:#64748b;">Email</td><td>{lead.email}</td></tr>
-            <tr><td style="color:#64748b;">RTO</td><td>{lead.rto_name}</td></tr>
-            <tr><td style="color:#64748b;">Students</td><td>{lead.student_count or '—'}</td></tr>
-            <tr><td style="color:#64748b;">Pain point</td><td>{lead.pain_point or '—'}</td></tr>
-            <tr><td style="color:#64748b;">Source</td><td>{lead.source or '—'} / {lead.utm_source or 'direct'}</td></tr>
+            <tr><td style="color:#64748b;">Name</td><td><strong>{safe_name}</strong></td></tr>
+            <tr><td style="color:#64748b;">Email</td><td>{safe_email}</td></tr>
+            <tr><td style="color:#64748b;">RTO</td><td>{safe_rto}</td></tr>
+            <tr><td style="color:#64748b;">Students</td><td>{safe_students}</td></tr>
+            <tr><td style="color:#64748b;">Pain point</td><td>{safe_pain}</td></tr>
+            <tr><td style="color:#64748b;">Source</td><td>{safe_source} / {safe_utm}</td></tr>
           </table>
         """
         send_email(inbox, f'New lead: {lead.rto_name} ({lead.name})', _wrap(body, 'New lead'))
@@ -118,14 +128,18 @@ def notify_contact(contact) -> None:
     inbox = sales_inbox()
     if not inbox:
         return
+    safe_name = html.escape(contact.name or '')
+    safe_email = html.escape(contact.email or '')
+    safe_subject = html.escape(contact.subject or '—')
+    safe_message = html.escape(contact.message or '')
     body = f"""
       <h2 style="margin:0 0 12px;font-size:18px;">New contact message</h2>
       <table cellpadding="6" style="font-size:14px;">
-        <tr><td style="color:#64748b;">Name</td><td><strong>{contact.name}</strong></td></tr>
-        <tr><td style="color:#64748b;">Email</td><td>{contact.email}</td></tr>
-        <tr><td style="color:#64748b;">Subject</td><td>{contact.subject or '—'}</td></tr>
+        <tr><td style="color:#64748b;">Name</td><td><strong>{safe_name}</strong></td></tr>
+        <tr><td style="color:#64748b;">Email</td><td>{safe_email}</td></tr>
+        <tr><td style="color:#64748b;">Subject</td><td>{safe_subject}</td></tr>
       </table>
-      <p style="margin-top:14px;white-space:pre-wrap;">{contact.message}</p>
+      <p style="margin-top:14px;white-space:pre-wrap;">{safe_message}</p>
     """
     send_email(inbox, f'Contact form: {contact.subject or contact.name}', _wrap(body, 'Contact message'))
 

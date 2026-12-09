@@ -7,6 +7,7 @@ import ForgotPassword from './pages/ForgotPassword'
 import EndUserAgreement from './pages/legal/EndUserAgreement'
 import PrivacyPolicy from './pages/legal/PrivacyPolicy'
 import Unsubscribe from './pages/Unsubscribe'
+import NotFound from './pages/NotFound'
 
 // Product pages
 import StudentManagement from './pages/product/StudentManagement'
@@ -77,6 +78,7 @@ export default function App() {
         <Route path="/end-user-agreement" element={<EndUserAgreement />} />
         <Route path="/privacy-policy" element={<PrivacyPolicy />} />
         <Route path="/unsubscribe" element={<Unsubscribe />} />
+        <Route path="*" element={<NotFound />} />
       </Routes>
       <ChatWidget />
     </BrowserRouter>

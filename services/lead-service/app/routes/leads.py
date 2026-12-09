@@ -1,6 +1,7 @@
+import hmac
 import re
 
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, current_app
 from app.database import db
 from app.models import Lead
 from app.email_utils import notify_audit_booking
@@ -8,6 +9,15 @@ from app.email_utils import notify_audit_booking
 leads_bp = Blueprint('leads', __name__, url_prefix='/api/leads')
 
 EMAIL_RE = re.compile(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$')
+
+
+def _require_admin():
+    """Verify X-Admin-Key header using constant-time comparison. Fails closed if unset."""
+    expected = current_app.config.get('ADMIN_API_KEY') or ''
+    provided = request.headers.get('X-Admin-Key') or ''
+    if not expected or not hmac.compare_digest(provided, expected):
+        return jsonify({'success': False, 'error': 'Not authorized'}), 401
+    return None
 
 
 @leads_bp.route('/audit-booking', methods=['POST'])
@@ -31,17 +41,17 @@ def book_audit():
         return jsonify({'success': False, 'errors': errors}), 400
 
     lead = Lead(
-        name=name,
-        email=email,
-        rto_name=rto_name,
-        student_count=data.get('student_count', 'Under 50'),
-        pain_point=data.get('pain_point', 'AVETMISS exports and errors'),
-        source=data.get('source', 'website'),
-        ip_address=request.headers.get('X-Real-IP', request.remote_addr),
+        name=name[:255],
+        email=email[:255],
+        rto_name=rto_name[:255],
+        student_count=(data.get('student_count') or 'Under 50')[:30],
+        pain_point=(data.get('pain_point') or 'AVETMISS exports and errors')[:255],
+        source=(data.get('source') or 'website')[:50],
+        ip_address=(request.headers.get('X-Real-IP', request.remote_addr) or '')[:45],
         user_agent=request.headers.get('User-Agent', '')[:500],
-        utm_source=data.get('utm_source', '')[:100] or None,
-        utm_medium=data.get('utm_medium', '')[:100] or None,
-        utm_campaign=data.get('utm_campaign', '')[:100] or None,
+        utm_source=(data.get('utm_source') or '')[:100] or None,
+        utm_medium=(data.get('utm_medium') or '')[:100] or None,
+        utm_campaign=(data.get('utm_campaign') or '')[:100] or None,
     )
     db.session.add(lead)
     db.session.commit()
@@ -62,9 +72,16 @@ def book_audit():
 
 @leads_bp.route('', methods=['GET'])
 def list_leads():
-    """List all leads (admin endpoint — add auth later)."""
-    page = int(request.args.get('page', 1))
-    per_page = int(request.args.get('per_page', 20))
+    """List all leads (admin endpoint — requires X-Admin-Key)."""
+    auth_err = _require_admin()
+    if auth_err:
+        return auth_err
+
+    try:
+        page = max(1, int(request.args.get('page', 1)))
+        per_page = min(100, max(1, int(request.args.get('per_page', 20))))
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'error': 'Invalid pagination parameters'}), 400
     status_filter = request.args.get('status')
 
     query = Lead.query
@@ -89,6 +106,10 @@ def list_leads():
 
 @leads_bp.route('/<int:lead_id>', methods=['GET'])
 def get_lead(lead_id):
+    auth_err = _require_admin()
+    if auth_err:
+        return auth_err
+
     lead = Lead.query.get(lead_id)
     if not lead:
         return jsonify({'success': False, 'error': 'Lead not found'}), 404
@@ -97,7 +118,11 @@ def get_lead(lead_id):
 
 @leads_bp.route('/<int:lead_id>/status', methods=['PUT'])
 def update_lead_status(lead_id):
-    """Update lead status (admin endpoint)."""
+    """Update lead status (admin endpoint — requires X-Admin-Key)."""
+    auth_err = _require_admin()
+    if auth_err:
+        return auth_err
+
     lead = Lead.query.get(lead_id)
     if not lead:
         return jsonify({'success': False, 'error': 'Lead not found'}), 404

@@ -5,6 +5,22 @@ import api from '../api/client'
 import LogoMark from '../components/ui/LogoMark'
 import Seo from '../components/layout/Seo'
 
+function encodeSsoPayload(user, tenant) {
+  const json = JSON.stringify({
+    id: user.id,
+    email: user.email,
+    role: user.role,
+    first_name: user.first_name,
+    tenant_id: user.tenant_id,
+    tenant: tenant || null,
+  })
+  // UTF-8 safe base64 encoding — avoids DOMException if user/tenant names contain non-Latin1 chars
+  const bytes = new TextEncoder().encode(json)
+  let binary = ''
+  bytes.forEach((b) => { binary += String.fromCharCode(b) })
+  return btoa(binary)
+}
+
 export default function ManageLogin() {
   const [searchParams] = useSearchParams()
   const [email, setEmail] = useState('')
@@ -85,14 +101,7 @@ export default function ManageLogin() {
 
       // Pass user data to TrainTrack via URL hash fragment
       // Hash is NOT sent to the server (stays client-side only)
-      const ssoPayload = btoa(JSON.stringify({
-        id: user.id,
-        email: user.email,
-        role: user.role,
-        first_name: user.first_name,
-        tenant_id: user.tenant_id,
-        tenant: tenant || null,
-      }))
+      const ssoPayload = encodeSsoPayload(user, tenant)
 
       window.location.href = `${traintrack_url}/sso#${ssoPayload}`
     } catch (err) {
@@ -125,14 +134,7 @@ export default function ManageLogin() {
 
       // Password changed — now redirect to TrainTrack with SSO
       const { user, tenant, traintrack_url } = ssoData
-      const ssoPayload = btoa(JSON.stringify({
-        id: user.id,
-        email: user.email,
-        role: user.role,
-        first_name: user.first_name,
-        tenant_id: user.tenant_id,
-        tenant: tenant || null,
-      }))
+      const ssoPayload = encodeSsoPayload(user, tenant)
 
       window.location.href = `${traintrack_url}/sso#${ssoPayload}`
     } catch (err) {

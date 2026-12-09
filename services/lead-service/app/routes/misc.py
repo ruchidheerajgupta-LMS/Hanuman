@@ -1,4 +1,5 @@
 import base64
+import hmac
 from datetime import datetime
 
 from flask import Blueprint, request, jsonify, current_app
@@ -49,7 +50,7 @@ def submit_contact():
 def subscribe():
     """Newsletter subscription."""
     data = request.get_json(silent=True) or {}
-    email = (data.get('email') or '').strip()
+    email = (data.get('email') or '').strip().lower()
 
     if not email:
         return jsonify({'success': False, 'error': 'Email is required'}), 400
@@ -62,7 +63,7 @@ def subscribe():
             db.session.commit()
         return jsonify({'success': True, 'message': 'Already subscribed!'})
 
-    sub = Subscriber(email=email, source=data.get('source', 'website'))
+    sub = Subscriber(email=email[:255], source=(data.get('source') or 'website')[:50])
     db.session.add(sub)
     db.session.commit()
 
@@ -117,8 +118,9 @@ def list_unsubscribed():
     disconnected CSV file. Key-protected (not public like /api/subscribe) —
     this lists real people who explicitly opted out.
     """
-    key = current_app.config.get('UNSUB_EXPORT_KEY')
-    if not key or request.headers.get('X-Export-Key') != key:
+    key = current_app.config.get('UNSUB_EXPORT_KEY') or ''
+    provided = request.headers.get('X-Export-Key') or ''
+    if not key or not hmac.compare_digest(provided, key):
         return jsonify({'success': False, 'error': 'Not authorized'}), 401
 
     emails = [s.email for s in Subscriber.query.filter_by(subscribed=False).all()]
@@ -157,8 +159,9 @@ def list_opens():
     Key-protected export of open events, for the sending automation's
     --report flag. Same protection model as /api/unsubscribed.
     """
-    key = current_app.config.get('UNSUB_EXPORT_KEY')
-    if not key or request.headers.get('X-Export-Key') != key:
+    key = current_app.config.get('UNSUB_EXPORT_KEY') or ''
+    provided = request.headers.get('X-Export-Key') or ''
+    if not key or not hmac.compare_digest(provided, key):
         return jsonify({'success': False, 'error': 'Not authorized'}), 401
 
     query = EmailOpen.query
