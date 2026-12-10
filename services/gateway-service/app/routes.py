@@ -11,6 +11,8 @@ import psycopg2.extras
 import psycopg2.pool
 import bcrypt
 
+from app.limiter import limiter
+
 gateway_bp = Blueprint('gateway', __name__, url_prefix='/api/gateway')
 
 _db_pool = None
@@ -125,6 +127,7 @@ def identify():
 
 
 @gateway_bp.route('/login', methods=['POST'])
+@limiter.limit('8 per minute')
 def gateway_login():
     """Proxy login to TrainTrack auth service and return tenant-aware response."""
     data = request.get_json(silent=True) or {}
@@ -219,6 +222,7 @@ def gateway_login():
 
 
 @gateway_bp.route('/forgot-password', methods=['POST'])
+@limiter.limit('5 per minute')
 def forgot_password():
     """Handle password reset request.
 
@@ -285,6 +289,7 @@ def forgot_password():
 
 
 @gateway_bp.route('/change-password', methods=['POST'])
+@limiter.limit('8 per minute')
 def change_password():
     """Change password for a user who has must_change_password = TRUE.
 

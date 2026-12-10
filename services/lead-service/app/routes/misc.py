@@ -4,6 +4,7 @@ from datetime import datetime
 
 from flask import Blueprint, request, jsonify, current_app
 from app.database import db
+from app.limiter import limiter
 from app.models import Contact, Subscriber, PageView, EmailOpen
 from app.email_utils import notify_contact, welcome_subscriber
 
@@ -17,6 +18,7 @@ _TRANSPARENT_PIXEL = base64.b64decode(
 
 
 @misc_bp.route('/contact', methods=['POST'])
+@limiter.limit('10 per minute')
 def submit_contact():
     """General contact form submission."""
     data = request.get_json(silent=True) or {}
@@ -47,6 +49,7 @@ def submit_contact():
 
 
 @misc_bp.route('/subscribe', methods=['POST'])
+@limiter.limit('10 per minute')
 def subscribe():
     """Newsletter subscription."""
     data = request.get_json(silent=True) or {}

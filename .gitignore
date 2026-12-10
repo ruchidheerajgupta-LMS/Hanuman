@@ -17,3 +17,4 @@ pgdata/
 redis-data/
 .venv/
 venv/
+*-env.yaml

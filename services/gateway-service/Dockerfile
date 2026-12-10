@@ -18,4 +18,4 @@ USER appuser
 
 EXPOSE 5002
 
-CMD ["gunicorn", "--bind", "0.0.0.0:5002", "--workers", "2", "--timeout", "120", "app.main:app"]
+CMD ["sh", "-c", "gunicorn --bind 0.0.0.0:${PORT:-5002} --workers 2 --threads 4 --timeout 120 app.main:app"]

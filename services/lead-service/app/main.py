@@ -3,6 +3,7 @@ from flask_cors import CORS
 
 from app.config import Config
 from app.database import db
+from app.limiter import limiter
 from app.routes import leads_bp, misc_bp
 
 
@@ -11,6 +12,7 @@ def create_app(config_class=Config):
     app.config.from_object(config_class)
 
     db.init_app(app)
+    limiter.init_app(app)
 
     # The managed DB has no migration runner, so create any missing tables on
     # startup. create_all() is idempotent: it only creates tables that don't

@@ -3,6 +3,7 @@ import re
 
 from flask import Blueprint, request, jsonify, current_app
 from app.database import db
+from app.limiter import limiter
 from app.models import Lead
 from app.email_utils import notify_audit_booking
 
@@ -21,6 +22,7 @@ def _require_admin():
 
 
 @leads_bp.route('/audit-booking', methods=['POST'])
+@limiter.limit('10 per minute')
 def book_audit():
     """Submit a compliance audit booking from the marketing site."""
     data = request.get_json(silent=True) or {}
